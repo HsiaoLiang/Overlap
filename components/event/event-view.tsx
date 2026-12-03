@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition, type CSSProperties } from "react";
 import { Globe } from "lucide-react";
 import {
   finaliseEvent,
@@ -94,6 +94,8 @@ export function EventView({
   const showMine = !isClosed || me !== null;
   const activeTab = showMine ? mobileTab ?? (isClosed ? "group" : "mine") : "group";
   const availabilityStart = useRef<HTMLDivElement>(null);
+  // Height of the sticky view tabs on phones, so the grids' sticky dates sit below them.
+  const [tabsHeight, setTabsHeight] = useState(0);
   const myHeading = useRef<HTMLHeadingElement>(null);
   const focusAfterJoin = useRef(false);
   const participantId = me?.id ?? null;
@@ -269,7 +271,11 @@ export function EventView({
         </p>
       )}
 
-      <div ref={availabilityStart} className="space-y-4">
+      <div
+        ref={availabilityStart}
+        className="space-y-4"
+        style={{ "--sticky-top": `${tabsHeight}px` } as CSSProperties}
+      >
         {showMine && (
           <MobileViewTabs
             value={activeTab}
@@ -277,6 +283,7 @@ export function EventView({
             groupCount={participants.length}
             saveStatus={activeTab === "mine" ? saveStatus : null}
             isClosed={isClosed}
+            onHeightChange={setTabsHeight}
           />
         )}
 

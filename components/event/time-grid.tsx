@@ -1,6 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type FocusEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
@@ -32,6 +40,10 @@ const isISODate = (id: string) => /^\d{4}-\d{2}-\d{2}$/.test(id);
  * with paging controls. `firstColumn` is shared by both grids so
  * they page together.
  *
+ * The paging controls and the day headers stick to the top of the screen
+ * while you scroll down the grid (below the phone's view tabs, whose height
+ * arrives as `--sticky-top`). `header` joins them, e.g. the group's slot details.
+ *
  * The cell body is its own element so drag-to-paint applies only there.
  *
  * Keyboard: the grid is a single Tab stop; arrow keys move between cells.
@@ -39,12 +51,15 @@ const isISODate = (id: string) => /^\d{4}-\d{2}-\d{2}$/.test(id);
  */
 export function TimeGrid({
   grid,
+  header,
   bodyProps,
   renderCell,
   firstColumn,
   onFirstColumnChange,
 }: {
   grid: ViewerGrid;
+  /** Shown above the paging controls and kept in view with them. */
+  header?: ReactNode;
   bodyProps?: ComponentProps<"div">;
   renderCell: (cell: { key: string; row: number; col: number; tabIndex: number }) => ReactNode;
   firstColumn: number;
@@ -53,6 +68,7 @@ export function TimeGrid({
   // How wide are we? Decides how many days fit.
   const rootRef = useRef<HTMLDivElement>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
+  const stickyRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState<number | null>(null);
   useEffect(() => {
     const root = rootRef.current;
@@ -115,6 +131,19 @@ export function TimeGrid({
     }
   }
 
+  // Keep a keyboard-focused cell clear of the sticky header. Runs after the
+  // browser's own scroll-into-view, which doesn't know about the header.
+  function handleFocus(e: FocusEvent<HTMLDivElement>) {
+    bodyProps?.onFocus?.(e);
+    const cell = e.target;
+    if (!cell.matches(":focus-visible")) return;
+    requestAnimationFrame(() => {
+      const headerBottom = stickyRef.current?.getBoundingClientRect().bottom ?? 0;
+      const covered = headerBottom - cell.getBoundingClientRect().top;
+      if (covered > 0) window.scrollBy({ top: -covered });
+    });
+  }
+
   /** "5 – 11 Nov", "28 Nov – 4 Dec" or "Mon – Sun" for columns from..to. */
   function rangeLabel(from: number, to: number) {
     const a = grid.columns[from];
@@ -158,98 +187,107 @@ export function TimeGrid({
 
   return (
     <div ref={rootRef} className="min-w-0">
-      {isPaged && (
-        <div className="mb-3 flex items-center gap-2 rounded-lg border border-line lg:hidden">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="min-h-11 min-w-11 aria-disabled:opacity-40"
-            aria-label="Previous dates"
-            aria-disabled={currentPage === 0}
-            onClick={() => movePage(-1)}
-          >
-            <ChevronLeft className="size-5" aria-hidden />
-          </Button>
-          <div className="flex-1 text-center" aria-live="polite" aria-atomic="true">
-            <div className="text-sm font-medium">{pages[currentPage].range}</div>
-            <div className="text-xs text-muted">Page {currentPage + 1} of {pageCount}</div>
+      {/* Solid background so cells scroll out of sight underneath. */}
+      <div
+        ref={stickyRef}
+        className="sticky top-[var(--sticky-top,0px)] z-10 bg-canvas lg:-mt-2 lg:bg-surface lg:pt-2"
+      >
+        {header && <div className="mb-3">{header}</div>}
+        {isPaged && (
+          <div className="mb-3 flex items-center gap-2 rounded-lg border border-line lg:hidden">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="min-h-11 min-w-11 aria-disabled:opacity-40"
+              aria-label="Previous dates"
+              aria-disabled={currentPage === 0}
+              onClick={() => movePage(-1)}
+            >
+              <ChevronLeft className="size-5" aria-hidden />
+            </Button>
+            <div className="flex-1 text-center" aria-live="polite" aria-atomic="true">
+              <div className="text-sm font-medium">{pages[currentPage].range}</div>
+              <div className="text-xs text-muted">Page {currentPage + 1} of {pageCount}</div>
+            </div>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="min-h-11 min-w-11 aria-disabled:opacity-40"
+              aria-label="Next dates"
+              aria-disabled={currentPage === pageCount - 1}
+              onClick={() => movePage(1)}
+            >
+              <ChevronRight className="size-5" aria-hidden />
+            </Button>
           </div>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="min-h-11 min-w-11 aria-disabled:opacity-40"
-            aria-label="Next dates"
-            aria-disabled={currentPage === pageCount - 1}
-            onClick={() => movePage(1)}
-          >
-            <ChevronRight className="size-5" aria-hidden />
-          </Button>
-        </div>
-      )}
-      {isPaged && (
-        <div className="mb-3 hidden lg:block">
-          <div
-            ref={tabsRef}
-            role="group"
-            aria-label="Days to show"
-            className="relative flex gap-1 overflow-x-auto rounded-xl bg-subtle p-1 [scrollbar-width:none]"
-          >
-            {pages.map((page, i) => {
-              const selected = i === currentPage;
-              const [main, sub] = isWeekly
-                ? [`Week ${i + 1}`, page.range]
-                : [page.range, `${page.days} ${page.days === 1 ? "day" : "days"}`];
+        )}
+        {isPaged && (
+          <div className="mb-3 hidden lg:block">
+            <div
+              ref={tabsRef}
+              role="group"
+              aria-label="Days to show"
+              className="relative flex gap-1 overflow-x-auto rounded-xl bg-subtle p-1 [scrollbar-width:none]"
+            >
+              {pages.map((page, i) => {
+                const selected = i === currentPage;
+                const [main, sub] = isWeekly
+                  ? [`Week ${i + 1}`, page.range]
+                  : [page.range, `${page.days} ${page.days === 1 ? "day" : "days"}`];
+                return (
+                  <button
+                    key={page.from}
+                    type="button"
+                    aria-current={selected ? "true" : undefined}
+                    onClick={() => onFirstColumnChange(page.from)}
+                    className={cn(
+                      "min-w-[7.5rem] flex-1 shrink-0 rounded-lg px-3 py-1.5 text-center transition-[color,background-color]",
+                      "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
+                      selected
+                        ? "bg-surface text-ink shadow-sm ring-1 ring-line"
+                        : "text-muted hover:text-ink",
+                    )}
+                  >
+                    <span className="block text-sm font-medium whitespace-nowrap">{main}</span>
+                    <span className="block text-xs whitespace-nowrap">{sub}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-2 text-center text-xs text-muted" aria-live="polite">
+              This event has {total} days · showing{" "}
+              {isWeekly ? `week ${currentPage + 1}` : pages[currentPage].range}
+            </p>
+          </div>
+        )}
+
+        {/* Header row: weekday + day number. The month appears on the first
+            day shown and wherever a new month starts, so labels never wrap. */}
+        <div className="grid grid-cols-[2.5rem_1fr]">
+          <div />
+          <div className="grid pb-2" style={columns}>
+            {columnIndexes.map((c) => {
+              const column = grid.columns[c];
+              const date = isISODate(column.id) ? column.id : null;
+              const day = date ? Number(date.slice(8)) : null;
+              const showMonth = date !== null && (c === start || day === 1);
               return (
-                <button
-                  key={page.from}
-                  type="button"
-                  aria-current={selected ? "true" : undefined}
-                  onClick={() => onFirstColumnChange(page.from)}
-                  className={cn(
-                    "min-w-[7.5rem] flex-1 shrink-0 rounded-lg px-3 py-1.5 text-center transition-[color,background-color]",
-                    "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
-                    selected
-                      ? "bg-surface text-ink shadow-sm ring-1 ring-line"
-                      : "text-muted hover:text-ink",
+                <div key={column.id} className="text-center leading-tight whitespace-nowrap">
+                  {date && (
+                    <div className={cn("h-3.5 text-[11px] leading-3.5 font-semibold text-accent-ink", !showMonth && "invisible")}>
+                      {formatISODate(date, { month: "short" })}
+                    </div>
                   )}
-                >
-                  <span className="block text-sm font-medium whitespace-nowrap">{main}</span>
-                  <span className="block text-xs whitespace-nowrap">{sub}</span>
-                </button>
+                  <div className="text-[11px] font-medium text-muted">{column.label}</div>
+                  {day !== null && <div className="text-sm font-medium tabular-nums">{day}</div>}
+                </div>
               );
             })}
           </div>
-          <p className="mt-2 text-center text-xs text-muted" aria-live="polite">
-            This event has {total} days · showing{" "}
-            {isWeekly ? `week ${currentPage + 1}` : pages[currentPage].range}
-          </p>
         </div>
-      )}
+      </div>
 
       <div className="grid grid-cols-[2.5rem_1fr]">
-        {/* Header row: weekday + day number. The month appears on the first
-            day shown and wherever a new month starts, so labels never wrap. */}
-        <div />
-        <div className="grid pb-2" style={columns}>
-          {columnIndexes.map((c) => {
-            const column = grid.columns[c];
-            const date = isISODate(column.id) ? column.id : null;
-            const day = date ? Number(date.slice(8)) : null;
-            const showMonth = date !== null && (c === start || day === 1);
-            return (
-              <div key={column.id} className="text-center leading-tight whitespace-nowrap">
-                {date && (
-                  <div className={cn("h-3.5 text-[11px] leading-3.5 font-semibold text-accent-ink", !showMonth && "invisible")}>
-                    {formatISODate(date, { month: "short" })}
-                  </div>
-                )}
-                <div className="text-[11px] font-medium text-muted">{column.label}</div>
-                {day !== null && <div className="text-sm font-medium tabular-nums">{day}</div>}
-              </div>
-            );
-          })}
-        </div>
-
         {/* Time labels — same 1px gaps and border offset as the cells, so rows line up. */}
         <div className="grid content-start gap-px py-px">
           {grid.rows.map((row) => [
@@ -267,7 +305,9 @@ export function TimeGrid({
         <div
           {...bodyProps}
           onKeyDown={handleKeyDown}
-          className="grid gap-px overflow-hidden rounded-md border border-line bg-line select-none"
+          onFocus={handleFocus}
+          // isolate: a focused cell's z-index stays below the sticky header.
+          className="isolate grid gap-px overflow-hidden rounded-md border border-line bg-line select-none"
           style={{ ...columns, ...bodyProps?.style }}
         >
           {grid.rows.map((row, r) => [

@@ -82,31 +82,34 @@ export function GroupPanel({
 
   return (
     <div className="space-y-4">
-      <SlotDetails
-        label={position ? slotLabel(grid, position.row, position.col) : null}
-        freePeople={activeKey ? (free.get(activeKey) ?? []) : []}
-        participants={participants}
-        meId={meId}
-      />
-
-      {focused && (
-        <div className="flex items-center justify-between rounded-lg bg-accent/10 px-3 py-2 text-sm">
-          <span className="min-w-0 wrap-anywhere">
-            Showing <span className="font-medium">{focused.name}</span>&apos;s availability
-          </span>
-          <button
-            type="button"
-            onClick={() => setFocusId(null)}
-            className="inline-flex shrink-0 items-center gap-1 font-medium text-accent-ink"
-          >
-            <X className="size-3.5" /> Show everyone
-          </button>
-        </div>
-      )}
-
       <TimeGrid
         grid={grid}
         {...paging}
+        // Kept in view with the dates while you scroll down the heatmap.
+        header={
+          <div className="space-y-3">
+            <SlotDetails
+              label={position ? slotLabel(grid, position.row, position.col) : null}
+              freePeople={activeKey ? (free.get(activeKey) ?? []) : []}
+              participants={participants}
+              meId={meId}
+            />
+            {focused && (
+              <div className="flex items-center justify-between rounded-lg bg-accent/10 px-3 py-2 text-sm">
+                <span className="min-w-0 wrap-anywhere">
+                  Showing <span className="font-medium">{focused.name}</span>&apos;s availability
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setFocusId(null)}
+                  className="inline-flex shrink-0 items-center gap-1 font-medium text-accent-ink"
+                >
+                  <X className="size-3.5" /> Show everyone
+                </button>
+              </div>
+            )}
+          </div>
+        }
         bodyProps={bodyProps}
         renderCell={({ key, row, col, tabIndex }) => {
           const count = free.get(key)?.length ?? 0;
@@ -199,7 +202,7 @@ function SlotDetails({
   return (
     <div
       aria-live="polite"
-      className="sticky top-18 z-10 min-h-[5.5rem] rounded-xl bg-subtle/95 p-3 text-sm backdrop-blur lg:top-2"
+      className="min-h-[5.5rem] rounded-xl bg-subtle p-3 text-sm"
     >
       {label === null ? (
         <p className="flex h-full min-h-[4rem] items-center justify-center text-center text-muted">
