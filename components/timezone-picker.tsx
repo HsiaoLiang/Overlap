@@ -126,11 +126,18 @@ export function TimezonePicker({
             : "group text-sm font-medium text-ink",
         )}
       >
-        <span className="flex min-w-0 flex-[1_1_8rem] items-center gap-2">
+        {/* Inline sizes to its text: a fixed 8rem basis is wider than a short
+            summary like "London time (GMT)", which pushed "Change" onto a second line. */}
+        <span className={cn("flex min-w-0 items-center gap-2", isField ? "flex-[1_1_8rem]" : "flex-initial")}>
           {isField && <Globe className="size-4 shrink-0 text-muted" aria-hidden />}
           <span className="min-w-0 wrap-anywhere">{summary}</span>
         </span>
-        <span className="ml-auto shrink-0 text-sm font-medium text-accent-ink underline-offset-2 group-hover:underline">
+        <span
+          className={cn(
+            "shrink-0 text-sm font-medium text-accent-ink underline-offset-2 group-hover:underline",
+            isField && "ml-auto",
+          )}
+        >
           Change
         </span>
       </button>
