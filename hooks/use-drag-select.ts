@@ -1,11 +1,17 @@
 "use client";
 
-import { useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 
 export type GridCell = { row: number; col: number };
 export type SelectMode = "add" | "remove";
 
 type Drag = { pointerId: number; start: GridCell; end: GridCell; mode: SelectMode };
+type Hold = { pointerId: number; x: number; y: number; timer: ReturnType<typeof setTimeout> };
+
+/** How long a finger rests on a cell before dragging paints instead of scrolling. */
+const HOLD_MS = 300;
+/** Moving further than this during the hold means the finger is scrolling. */
+const HOLD_SLOP_PX = 8;
 
 /**
  * Click-and-drag rectangle selection over a grid of cells. Used by the date
@@ -13,10 +19,12 @@ type Drag = { pointerId: number; start: GridCell; end: GridCell; mode: SelectMod
  *
  * How it works:
  * - Each cell renders `data-row` / `data-col` (via `getCellProps`).
- * - Touch taps use the button's click so that a swipe can scroll the page.
- *   Touch painting can be enabled explicitly for the availability grid.
- * - On pointer down we "capture" the pointer, so we keep getting move events
- *   even when the finger leaves the starting cell. Then we look up which cell
+ * - Mouse and pen: dragging starts straight away.
+ * - Touch: a swipe scrolls the page and a tap toggles one cell (via the
+ *   button's click). Resting the finger on a cell for HOLD_MS starts a drag;
+ *   from then on, touchmove is cancelled so the page stays still.
+ * - Once a drag starts we "capture" the pointer, so we keep getting move events
+ *   even when the pointer leaves the starting cell. Then we look up which cell
  *   is under the pointer with `document.elementFromPoint`.
  * - The first cell decides the mode: if it was selected, the drag removes;
  *   otherwise it adds. Releasing commits the whole rectangle in one go.
@@ -25,19 +33,30 @@ export function useDragSelect({
   isSelected,
   isDisabled = () => false,
   onCommit,
-  touchDrag = false,
-  onTouchDragEnd,
 }: {
   isSelected: (cell: GridCell) => boolean;
   isDisabled?: (cell: GridCell) => boolean;
   onCommit: (cells: GridCell[], mode: SelectMode) => void;
-  touchDrag?: boolean;
-  onTouchDragEnd?: () => void;
 }) {
-  const containerRef = useRef<HTMLDivElement>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const activeDrag = useRef<Drag | null>(null);
+  const hold = useRef<Hold | null>(null);
   const pointerType = useRef("");
   const [drag, setDrag] = useState<Drag | null>(null);
+
+  // React listens to touchmove passively, so it can't stop scrolling. Use a
+  // native listener: it has to be in place before the touch starts (iOS).
+  const ref = useCallback((el: HTMLDivElement | null) => {
+    containerRef.current = el;
+    if (!el) return;
+    const keepStill = (e: TouchEvent) => {
+      if (activeDrag.current && e.cancelable) e.preventDefault();
+    };
+    el.addEventListener("touchmove", keepStill, { passive: false });
+    return () => el.removeEventListener("touchmove", keepStill);
+  }, []);
+
+  useEffect(() => () => clearTimeout(hold.current?.timer), []);
 
   function cellAt(x: number, y: number): GridCell | null {
     const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-row][data-col]");
@@ -45,15 +64,14 @@ export function useDragSelect({
     return { row: Number(el.dataset.row), col: Number(el.dataset.col) };
   }
 
-  function onPointerDown(e: PointerEvent<HTMLDivElement>) {
-    if (!e.isPrimary || e.button !== 0 || activeDrag.current) return;
-    pointerType.current = e.pointerType;
-    if (e.pointerType === "touch" && !touchDrag) return;
-    const cell = cellAt(e.clientX, e.clientY);
-    if (!cell || isDisabled(cell)) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
+  function startDrag(container: HTMLElement, pointerId: number, cell: GridCell) {
+    try {
+      container.setPointerCapture(pointerId);
+    } catch {
+      return; // the pointer has already gone
+    }
     const selection: Drag = {
-      pointerId: e.pointerId,
+      pointerId,
       start: cell,
       end: cell,
       mode: isSelected(cell) ? "remove" : "add",
@@ -62,7 +80,42 @@ export function useDragSelect({
     setDrag(selection);
   }
 
+  function cancelHold() {
+    clearTimeout(hold.current?.timer);
+    hold.current = null;
+  }
+
+  function onPointerDown(e: PointerEvent<HTMLDivElement>) {
+    if (!e.isPrimary || e.button !== 0 || activeDrag.current) return;
+    pointerType.current = e.pointerType;
+    const cell = cellAt(e.clientX, e.clientY);
+    if (!cell || isDisabled(cell)) return;
+    const container = e.currentTarget;
+    const { pointerId } = e;
+
+    if (e.pointerType !== "touch") {
+      startDrag(container, pointerId, cell);
+      return;
+    }
+    cancelHold();
+    hold.current = {
+      pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      timer: setTimeout(() => {
+        hold.current = null;
+        startDrag(container, pointerId, cell);
+        if (activeDrag.current) navigator.vibrate?.(10);
+      }, HOLD_MS),
+    };
+  }
+
   function onPointerMove(e: PointerEvent<HTMLDivElement>) {
+    const pending = hold.current;
+    if (pending?.pointerId === e.pointerId) {
+      if (Math.hypot(e.clientX - pending.x, e.clientY - pending.y) > HOLD_SLOP_PX) cancelHold();
+      return;
+    }
     const drag = activeDrag.current;
     if (drag?.pointerId !== e.pointerId) return;
     const cell = cellAt(e.clientX, e.clientY);
@@ -74,6 +127,11 @@ export function useDragSelect({
   }
 
   function onPointerUp(e: PointerEvent<HTMLDivElement>) {
+    // Lifted before the hold finished: a tap, which the cell's click handles.
+    if (hold.current?.pointerId === e.pointerId) {
+      cancelHold();
+      return;
+    }
     const drag = activeDrag.current;
     if (drag?.pointerId !== e.pointerId) return;
     activeDrag.current = null;
@@ -81,15 +139,18 @@ export function useDragSelect({
     setDrag(null);
     const cells = cellsBetween(drag.start, drag.end).filter((c) => !isDisabled(c));
     onCommit(cells, drag.mode);
-    if (e.pointerType === "touch") onTouchDragEnd?.();
   }
 
   function cancelDrag(e: PointerEvent<HTMLDivElement>) {
+    // A touch starts out captured by the cell it landed on. Moving the capture
+    // to the container makes that cell's lostpointercapture bubble up here,
+    // which must not end the drag that just started.
+    if (e.type === "lostpointercapture" && e.target !== e.currentTarget) return;
+    if (hold.current?.pointerId === e.pointerId) cancelHold();
     if (activeDrag.current?.pointerId !== e.pointerId) return;
     activeDrag.current = null;
     pointerType.current = "";
     setDrag(null);
-    if (e.pointerType === "touch") onTouchDragEnd?.();
   }
 
   /** What a cell should look like right now, including the live drag preview. */
@@ -116,13 +177,17 @@ export function useDragSelect({
 
   return {
     containerProps: {
-      ref: containerRef,
+      ref,
       onPointerDown,
       onPointerMove,
       onPointerUp,
       onPointerCancel: cancelDrag,
       onLostPointerCapture: cancelDrag,
-      style: { touchAction: touchDrag ? "none" : "manipulation" },
+      // A long press would otherwise open the browser's menu on some phones.
+      onContextMenu: (e: MouseEvent) => {
+        if (hold.current || activeDrag.current) e.preventDefault();
+      },
+      style: { touchAction: "manipulation", WebkitTouchCallout: "none" } as const,
     },
     getCellProps,
     isCellSelected,

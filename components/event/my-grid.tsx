@@ -1,7 +1,5 @@
 "use client";
 
-import { useState } from "react";
-import { Button } from "@/components/ui/button";
 import { TimeGrid, type GridPaging } from "@/components/event/time-grid";
 import { useDragSelect, type SelectMode } from "@/hooks/use-drag-select";
 import { cn } from "@/lib/cn";
@@ -24,34 +22,20 @@ export function MyGrid({
   onChange: (keys: string[], mode: SelectMode) => void;
   readOnly?: boolean;
 }) {
-  const [touchDrag, setTouchDrag] = useState(false);
   const keyAt = ({ row, col }: { row: number; col: number }) => grid.cells[row]?.[col] ?? null;
 
   const drag = useDragSelect({
     isSelected: (cell) => selected.has(keyAt(cell) ?? ""),
     isDisabled: (cell) => keyAt(cell) === null,
     onCommit: (cells, mode) => onChange(cells.map((cell) => keyAt(cell)!), mode),
-    touchDrag: touchDrag && !readOnly,
-    onTouchDragEnd: () => setTouchDrag(false),
   });
 
   return (
     <>
       {!readOnly && (
-        <div className="mb-2 hidden items-center justify-between gap-2 [@media(any-pointer:coarse)]:flex">
-          <p className="text-xs text-muted" aria-live="polite">
-            {touchDrag ? "Drag across slots to mark or clear them." : "Tap the times you’re free."}
-          </p>
-          <Button
-            variant="ghost"
-            size="sm"
-            className={cn("min-h-11", touchDrag && "bg-accent/10 text-accent-ink")}
-            aria-pressed={touchDrag}
-            onClick={() => setTouchDrag(!touchDrag)}
-          >
-            Drag to mark
-          </Button>
-        </div>
+        <p className="mb-2 hidden text-xs text-muted [@media(any-pointer:coarse)]:block">
+          Tap a time, or press and hold, then drag to mark several.
+        </p>
       )}
       <TimeGrid
         grid={grid}
